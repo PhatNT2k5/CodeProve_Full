@@ -15,6 +15,7 @@ class ExerciseSummary(BaseModel):
     acceptance: float
     topics: list[str]
     level: str
+    solved: bool = False
 
 
 class ExerciseDetail(ExerciseSummary):

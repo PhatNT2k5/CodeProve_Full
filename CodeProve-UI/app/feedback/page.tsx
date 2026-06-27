@@ -1,144 +1,254 @@
-import type { Metadata } from "next";
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AppTopNav, AppFooter, Sym } from "@/components/app/AppChrome";
+import { getLastAttemptId, getReport, getStoredToken, type Report } from "@/lib/api";
+import { getAppCopy, translateAxis } from "@/lib/app-i18n";
+import { useI18n } from "@/lib/i18n";
 
-export const metadata: Metadata = { title: "Feedback" };
+type SearchParams = { attemptId?: string };
 
-const dims = [
-  ["Understanding", 92],
-  ["Hypothesis", 78],
-  ["Prompting", 88],
-  ["Verification", 71],
-  ["Testing", 64],
-  ["Debugging", 83],
-] as const;
+const axisLabels: Record<string, string> = {
+  understanding: "Understanding",
+  hypothesis: "Hypothesis",
+  prompting: "Prompting",
+  verification: "Verification",
+  testing: "Testing",
+  debugging: "Debugging",
+};
 
-const timeline = [
-  { time: "Step 1 · Hypothesis", title: "Approach logged before coding", desc: "You proposed a hash-map strategy targeting O(n) before writing any code.", active: true },
-  { time: "Step 2 · Implementation", title: "Solution compiled & ran", desc: "All 4 sample tests passed. One duplicate-handling edge case auto-flagged for review.", active: false },
-  { time: "Step 3 · Explain-back", title: "Reasoning verified", desc: "Your explanation matched the observed reasoning trace. Integrity check passed.", active: true },
-];
-
-// Circular score ring
 const R = 44;
 const CIRC = 2 * Math.PI * R;
-const score = 84;
-const offset = CIRC * (1 - score / 100);
 
-export default function FeedbackPage() {
+export default function FeedbackPage({ searchParams }: { searchParams: SearchParams }) {
+  const router = useRouter();
+  const { locale } = useI18n();
+  const copy = getAppCopy(locale);
+  const [report, setReport] = useState<Report | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const queryAttemptId = Number(searchParams.attemptId);
+  const attemptId = Number.isFinite(queryAttemptId) && queryAttemptId > 0 ? queryAttemptId : null;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      if (!getStoredToken()) {
+        router.replace("/login");
+        return;
+      }
+
+      const id = attemptId ?? getLastAttemptId();
+      if (!id) {
+        setError(copy.feedback.noSubmitted);
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      setError("");
+      try {
+        const data = await getReport(id);
+        if (!cancelled) setReport(data);
+      } catch (err) {
+        const status = (err as Error & { status?: number }).status;
+        if (status === 401) {
+          router.replace("/login");
+          return;
+        }
+        if (!cancelled) setError(err instanceof Error ? err.message : copy.feedback.loadError);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [attemptId, copy.feedback.loadError, copy.feedback.noSubmitted, router]);
+
+  const axes = useMemo(() => {
+    const data = report?.axes_pct ?? {};
+    return Object.entries(axisLabels).map(([key, label]) => ({
+      key,
+      label: translateAxis(locale, label),
+      value: Math.round(data[key] ?? 0),
+    }));
+  }, [locale, report]);
+
+  const score = Math.round(report?.overall ?? 0);
+  const offset = CIRC * (1 - score / 100);
+  const integrityClass =
+    report?.integrity_status === "red"
+      ? "text-error"
+      : report?.integrity_status === "yellow"
+        ? "text-amber-500"
+        : "text-primary";
+
   return (
     <div className="flex min-h-screen flex-col bg-background font-body-md text-on-surface">
       <AppTopNav />
 
       <main className="mx-auto w-full max-w-container-max flex-1 px-5 py-10 md:px-12">
         <header className="mb-10">
-          <span className="font-label-caps text-label-caps uppercase tracking-[0.2em] text-primary">Assessment report</span>
-          <h1 className="mt-2 font-headline-xl text-[40px] leading-none tracking-tight sm:text-headline-xl">Feedback summary</h1>
+          <span className="font-label-caps text-label-caps uppercase tracking-[0.2em] text-primary">{copy.feedback.assessmentReport}</span>
+          <h1 className="mt-2 font-headline-xl text-[40px] leading-none tracking-tight sm:text-headline-xl">{copy.feedback.summary}</h1>
         </header>
 
-        {/* Score ring + dimensions */}
-        <div className="mb-10 grid grid-cols-1 gap-6 xl:grid-cols-12">
-          <div className="ice-card relative flex flex-col items-center justify-center overflow-hidden p-10 xl:col-span-5">
-            <div className="absolute -left-20 -top-20 h-56 w-56 rounded-full bg-primary/10 blur-[90px]" />
-            <div className="relative flex h-56 w-56 items-center justify-center">
-              <svg className="ring-glow absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 100 100">
-                <circle cx="50" cy="50" r={R} fill="transparent" stroke="rgb(var(--surface-container-highest))" strokeWidth="10" />
-                <circle
-                  cx="50" cy="50" r={R} fill="transparent"
-                  stroke="rgb(var(--primary))" strokeWidth="10" strokeLinecap="round"
-                  strokeDasharray={CIRC.toFixed(2)} strokeDashoffset={offset.toFixed(2)}
-                />
-              </svg>
-              <div className="text-center">
-                <div className="font-headline-xl text-[60px] leading-none">{score}</div>
-                <div className="font-label-mono text-label-mono text-on-surface-variant/70">OUT OF 100</div>
-              </div>
-            </div>
-            <p className="mt-6 font-headline-lg-mobile text-headline-lg-mobile text-primary">Fluency tier: Strong</p>
-            <p className="mt-2 max-w-xs text-center text-on-surface-variant">You reason with AI deliberately - top 16% of recent attempts.</p>
+        {loading && (
+          <div className="mb-10 font-label-mono text-label-mono text-on-surface-variant">
+            {copy.feedback.loadingReport}
           </div>
+        )}
 
-          <div className="ice-card flex flex-col gap-5 p-8 xl:col-span-7">
-            <h3 className="font-label-caps text-label-caps uppercase tracking-widest text-on-surface-variant">Performance by axis</h3>
-            {dims.map(([k, v]) => (
-              <div key={k}>
-                <div className="mb-2 flex justify-between font-label-mono text-label-mono">
-                  <span>{k}</span>
-                  <span className="text-primary">{v}%</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden bg-surface-container-highest">
-                  <div className="animate-progress h-full bg-primary" style={{ ["--final-width" as string]: `${v}%` }} />
-                </div>
-              </div>
-            ))}
+        {error && (
+          <div className="mb-10 border border-error/30 bg-error/10 p-4 text-sm text-error">
+            {error}
           </div>
-        </div>
+        )}
 
-        {/* Timeline */}
-        <section className="mb-10">
-          <h3 className="mb-8 font-label-caps text-label-caps uppercase tracking-widest text-on-surface-variant">Process timeline & evidence</h3>
-          <div className="relative">
-            <div className="absolute bottom-0 left-4 top-0 w-px bg-primary/20" />
-            <div className="space-y-8">
-              {timeline.map((t) => (
-                <div key={t.title} className="relative pl-12">
-                  <div className={`absolute left-0 top-1 flex h-8 w-8 items-center justify-center border-2 bg-background ${t.active ? "border-primary" : "border-outline-variant"}`}>
-                    <span className={`h-2 w-2 ${t.active ? "bg-primary" : "bg-outline-variant"}`} />
-                  </div>
-                  <div className={`ice-card border-l-2 p-5 ${t.active ? "border-l-primary" : "border-l-outline-variant"}`}>
-                    <span className="font-label-mono text-label-mono uppercase text-primary">{t.time}</span>
-                    <h4 className="mt-1 font-headline-lg-mobile text-headline-lg-mobile">{t.title}</h4>
-                    <p className="mt-1 text-sm text-on-surface-variant">{t.desc}</p>
+        {report && (
+          <>
+            <div className="mb-10 grid grid-cols-1 gap-6 xl:grid-cols-12">
+              <div className="ice-card relative flex flex-col items-center justify-center overflow-hidden p-10 xl:col-span-5">
+                <div className="absolute -left-20 -top-20 h-56 w-56 rounded-full bg-primary/10 blur-[90px]" />
+                <div className="relative flex h-56 w-56 items-center justify-center">
+                  <svg className="ring-glow absolute inset-0 h-full w-full -rotate-90" viewBox="0 0 100 100">
+                    <circle cx="50" cy="50" r={R} fill="transparent" stroke="rgb(var(--surface-container-highest))" strokeWidth="10" />
+                    <circle
+                      cx="50" cy="50" r={R} fill="transparent"
+                      stroke="rgb(var(--primary))" strokeWidth="10" strokeLinecap="round"
+                      strokeDasharray={CIRC.toFixed(2)} strokeDashoffset={offset.toFixed(2)}
+                    />
+                  </svg>
+                  <div className="text-center">
+                    <div className="font-headline-xl text-[60px] leading-none">{score}</div>
+                    <div className="font-label-mono text-label-mono text-on-surface-variant/70">{copy.feedback.outOf100}</div>
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
-        </section>
+                <p className="mt-6 font-headline-lg-mobile text-headline-lg-mobile text-primary">
+                  {copy.feedback.fluencyTier}: {report.tier}
+                </p>
+                <p className={`mt-2 font-label-mono text-label-mono uppercase ${integrityClass}`}>
+                  {copy.feedback.integrity}: {report.integrity_status}
+                </p>
+              </div>
 
-        {/* Strengths + risks */}
-        <div className="mb-10 grid grid-cols-1 gap-6 md:grid-cols-2">
-          <div className="border border-primary/20 bg-primary/5 p-7">
-            <span className="font-label-caps text-label-caps uppercase tracking-widest text-primary">What went well</span>
-            <h3 className="mb-5 mt-1 font-headline-lg-mobile text-headline-lg-mobile">Strengths</h3>
-            <ul className="space-y-4">
-              <li className="flex items-start gap-3">
-                <Sym name="verified" className="mt-0.5 text-primary" />
-                <div><p className="font-medium">Clear hypothesis first</p><p className="text-sm text-on-surface-variant">You committed to an approach before prompting.</p></div>
-              </li>
-              <li className="flex items-start gap-3">
-                <Sym name="bolt" className="mt-0.5 text-primary" />
-                <div><p className="font-medium">Efficient prompting</p><p className="text-sm text-on-surface-variant">Concise, well-scoped requests to the mentor.</p></div>
-              </li>
-            </ul>
-          </div>
-          <div className="border border-error/20 bg-error/5 p-7">
-            <span className="font-label-caps text-label-caps uppercase tracking-widest text-error">To improve</span>
-            <h3 className="mb-5 mt-1 font-headline-lg-mobile text-headline-lg-mobile">Focus areas</h3>
-            <ul className="space-y-4">
-              <li className="flex items-start gap-3">
-                <Sym name="science" className="mt-0.5 text-error" />
-                <div><p className="font-medium">Test coverage</p><p className="text-sm text-on-surface-variant">Add cases for empty input and duplicates.</p></div>
-              </li>
-              <li className="flex items-start gap-3">
-                <Sym name="visibility" className="mt-0.5 text-error" />
-                <div><p className="font-medium">Output verification</p><p className="text-sm text-on-surface-variant">Double-check AI suggestions before accepting.</p></div>
-              </li>
-            </ul>
-          </div>
-        </div>
+              <div className="ice-card flex flex-col gap-5 p-8 xl:col-span-7">
+                <h3 className="font-label-caps text-label-caps uppercase tracking-widest text-on-surface-variant">{copy.feedback.performanceByAxis}</h3>
+                {axes.map((axis) => (
+                  <div key={axis.key}>
+                    <div className="mb-2 flex justify-between font-label-mono text-label-mono">
+                      <span>{axis.label}</span>
+                      <span className="text-primary">{axis.value}%</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden bg-surface-container-highest">
+                      <div className="animate-progress h-full bg-primary" style={{ ["--final-width" as string]: `${axis.value}%`, width: `${axis.value}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <section className="mb-10">
+              <h3 className="mb-8 font-label-caps text-label-caps uppercase tracking-widest text-on-surface-variant">{copy.feedback.timeline}</h3>
+              <div className="relative">
+                <div className="absolute bottom-0 left-4 top-0 w-px bg-primary/20" />
+                <div className="space-y-8">
+                  {report.timeline.map((t) => (
+                    <div key={t.title} className="relative pl-12">
+                      <div className={`absolute left-0 top-1 flex h-8 w-8 items-center justify-center border-2 bg-background ${t.active ? "border-primary" : "border-outline-variant"}`}>
+                        <span className={`h-2 w-2 ${t.active ? "bg-primary" : "bg-outline-variant"}`} />
+                      </div>
+                      <div className={`ice-card border-l-2 p-5 ${t.active ? "border-l-primary" : "border-l-outline-variant"}`}>
+                        <span className="font-label-mono text-label-mono uppercase text-primary">{t.step ?? t.time}</span>
+                        <h4 className="mt-1 font-headline-lg-mobile text-headline-lg-mobile">{t.title}</h4>
+                        <p className="mt-1 text-sm text-on-surface-variant">{t.desc}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            <div className="mb-10 grid grid-cols-1 gap-6 md:grid-cols-2">
+              <FeedbackList
+                title={copy.feedback.strengths}
+                eyebrow={copy.feedback.strengthsEyebrow}
+                tone="primary"
+                icon="verified"
+                items={report.feedback.strengths ?? []}
+                fallback={copy.feedback.noStrengths}
+              />
+              <FeedbackList
+                title={copy.feedback.focusAreas}
+                eyebrow={copy.feedback.focusEyebrow}
+                tone="error"
+                icon="science"
+                items={report.feedback.risks ?? []}
+                fallback={copy.feedback.noRisks}
+              />
+            </div>
+          </>
+        )}
 
         <div className="flex flex-wrap gap-4">
           <Link href="/workspace" className="flex cursor-pointer items-center gap-2 bg-primary px-6 py-3 font-label-mono text-label-mono uppercase text-on-primary transition-opacity hover:opacity-90">
-            Next challenge <Sym name="arrow_forward" className="text-[16px]" />
+            {copy.common.nextChallenge} <Sym name="arrow_forward" className="text-[16px]" />
           </Link>
           <Link href="/dashboard" className="flex cursor-pointer items-center gap-2 border border-outline-variant/60 px-6 py-3 font-label-mono text-label-mono uppercase text-on-surface-variant transition-colors hover:border-primary hover:text-primary">
-            Back to dashboard
+            {copy.common.backToDashboard}
           </Link>
         </div>
       </main>
 
       <AppFooter />
+    </div>
+  );
+}
+
+function FeedbackList({
+  title,
+  eyebrow,
+  tone,
+  icon,
+  items,
+  fallback,
+}: {
+  title: string;
+  eyebrow: string;
+  tone: "primary" | "error";
+  icon: string;
+  items: Array<{ axis: string; note: string }>;
+  fallback: string;
+}) {
+  const { locale } = useI18n();
+  const toneClass = tone === "primary" ? "border-primary/20 bg-primary/5 text-primary" : "border-error/20 bg-error/5 text-error";
+  const iconClass = tone === "primary" ? "text-primary" : "text-error";
+  return (
+    <div className={`border p-7 ${toneClass}`}>
+      <span className="font-label-caps text-label-caps uppercase tracking-widest">{eyebrow}</span>
+      <h3 className="mb-5 mt-1 font-headline-lg-mobile text-headline-lg-mobile text-on-surface">{title}</h3>
+      <ul className="space-y-4">
+        {items.length ? (
+          items.map((item) => (
+            <li key={`${item.axis}-${item.note}`} className="flex items-start gap-3">
+              <Sym name={icon} className={`mt-0.5 ${iconClass}`} />
+              <div>
+                <p className="font-medium text-on-surface">{translateAxis(locale, item.axis)}</p>
+                <p className="text-sm text-on-surface-variant">{item.note}</p>
+              </div>
+            </li>
+          ))
+        ) : (
+          <li className="text-sm text-on-surface-variant">{fallback}</li>
+        )}
+      </ul>
     </div>
   );
 }

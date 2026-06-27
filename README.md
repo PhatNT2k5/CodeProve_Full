@@ -104,8 +104,8 @@ Mo terminal khac va chay:
 
 ```powershell
 cd CodeProve-UI
-npm install
-npm run dev
+npm.cmd install
+npm.cmd run dev
 ```
 
 Frontend se chay tai:
@@ -140,9 +140,9 @@ Frontend:
 
 ```powershell
 cd CodeProve-UI
-npm run dev
-npm run build
-npm run start
+npm.cmd run dev
+npm.cmd run build
+npm.cmd run start
 ```
 
 Git:

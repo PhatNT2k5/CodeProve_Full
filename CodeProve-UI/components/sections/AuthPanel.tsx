@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/Button";
+import { login, saveSession, signup } from "@/lib/api";
 import { HeroPoster } from "@/components/three/HeroPoster";
 import { useI18n } from "@/lib/i18n";
 
@@ -173,6 +174,7 @@ export function AuthPanel({ mode }: { mode: Mode }) {
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   function validate() {
@@ -187,13 +189,21 @@ export function AuthPanel({ mode }: { mode: Mode }) {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    setFormError("");
     if (!validate()) return;
     setSubmitting(true);
-    // Demo flow: this marketing site has no auth backend yet, so we simulate a
-    // request then route into the app. Wire to the real API in production.
-    await new Promise((r) => setTimeout(r, 900));
-    setSubmitting(false);
-    router.push("/dashboard");
+    try {
+      const auth =
+        mode === "signup"
+          ? await signup({ full_name: name.trim(), email, password })
+          : await login({ email, password });
+      saveSession(auth);
+      router.push("/workspace");
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Authentication failed.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -414,6 +424,7 @@ export function AuthPanel({ mode }: { mode: Mode }) {
                   </>
                 )}
               </Button>
+              {formError && <p className="text-sm text-error">{formError}</p>}
             </form>
 
             {/* Divider */}

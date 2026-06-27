@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ThemeToggle } from "@/components/ui/Toggles";
+import { LanguageToggle, ThemeToggle } from "@/components/ui/Toggles";
+import { clearSession, getStoredUser, type AuthUser } from "@/lib/api";
+import { getAppCopy } from "@/lib/app-i18n";
 import { useI18n } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 
-/** Material Symbols icon shortcut. */
 export function Sym({
   name,
   className = "",
@@ -31,52 +32,56 @@ export function Sym({
 }
 
 const topLinks = [
-  { label: "Dashboard", href: "/dashboard" },
-  { label: "Workspace", href: "/workspace" },
-  { label: "Analytics", href: "#" },
-];
+  { key: "dashboard", href: "/dashboard" },
+  { key: "workspace", href: "/workspace" },
+  { key: "insights", href: "/insights" },
+] as const;
 
-/** Horizontal top navigation — the only nav across all app pages. */
 export function AppTopNav() {
   const pathname = usePathname();
+  const { locale } = useI18n();
+  const copy = getAppCopy(locale);
+
   return (
     <header className="sticky top-0 z-50 flex h-16 flex-none items-center justify-between border-b border-outline-variant/60 bg-background/75 px-5 backdrop-blur-xl md:px-12">
       <div className="flex items-center gap-8">
         <Link
-          href="/"
+          href="/dashboard"
           className="font-headline-lg-mobile text-headline-lg-mobile font-bold tracking-tighter text-on-surface"
         >
           Code<span className="text-primary">Prove</span>
         </Link>
         <nav className="hidden items-center gap-6 md:flex">
-          {topLinks.map((l) => {
-            const active = l.href !== "#" && pathname.startsWith(l.href);
+          {topLinks.map((link) => {
+            const active = pathname.startsWith(link.href);
             return (
               <Link
-                key={l.label}
-                href={l.href}
+                key={link.href}
+                href={link.href}
                 className={`py-1 font-body-md text-body-md transition-colors ${
                   active
                     ? "border-b-2 border-primary text-primary"
                     : "text-on-surface-variant hover:text-on-surface"
                 }`}
               >
-                {l.label}
+                {copy.nav[link.key]}
               </Link>
             );
           })}
         </nav>
       </div>
+
       <div className="flex items-center gap-3">
         <button
-          aria-label="Search"
+          aria-label={copy.nav.search}
           className="hidden h-9 w-9 cursor-pointer items-center justify-center text-on-surface-variant transition-colors hover:text-primary sm:flex"
         >
           <Sym name="search" className="text-[20px]" />
         </button>
+        <LanguageToggle />
         <ThemeToggle />
         <button
-          aria-label="Notifications"
+          aria-label={copy.nav.notifications}
           className="flex h-9 w-9 cursor-pointer items-center justify-center text-on-surface-variant transition-colors hover:text-primary"
         >
           <Sym name="notifications" className="text-[20px]" />
@@ -87,57 +92,41 @@ export function AppTopNav() {
   );
 }
 
-/** Account avatar with a rich dropdown: profile header, upgrade CTA,
- *  shortcuts, a dark-mode switch and Sign out. */
 export function UserMenu() {
   const { locale } = useI18n();
+  const copy = getAppCopy(locale);
   const { theme, toggleTheme } = useTheme();
   const router = useRouter();
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
-  // Demo session — swap for the real authenticated user in production.
-  const user = { name: "Codeprove User", email: "you@school.edu", initials: "CP" };
-
-  const tx = {
-    vi: {
-      upgrade: "Nâng cấp hồ sơ",
-      profile: "Hồ sơ người dùng",
-      integrations: "Tích hợp",
-      settings: "Cài đặt",
-      community: "Cộng đồng",
-      help: "Trung tâm trợ giúp",
-      darkMode: "Chế độ tối",
-      signOut: "Đăng xuất",
-    },
-    en: {
-      upgrade: "Upgrade profile",
-      profile: "User Profile",
-      integrations: "Integrations",
-      settings: "Settings",
-      community: "Community",
-      help: "Help Center",
-      darkMode: "Dark Mode",
-      signOut: "Sign out",
-    },
-  }[locale];
-
+  const tx = copy.userMenu;
   const links = [
     { icon: "account_circle", label: tx.profile, href: "/dashboard" },
     { icon: "extension", label: tx.integrations, href: "#" },
     { icon: "settings", label: tx.settings, href: "#" },
   ];
-  const links2 = [
+  const secondaryLinks = [
     { icon: "groups", label: tx.community, href: "#" },
     { icon: "help", label: tx.help, href: "#" },
   ];
 
   useEffect(() => {
+    setUser(getStoredUser());
+  }, [pathname]);
+
+  useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+
+    const onDown = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
@@ -148,25 +137,44 @@ export function UserMenu() {
 
   function signOut() {
     setOpen(false);
-    // Clear demo session here, then return to the auth screen.
+    clearSession();
     router.push("/login");
   }
 
   const itemCls =
     "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface";
 
+  if (!user) {
+    return (
+      <Link
+        href="/login"
+        className="rounded-pill border border-outline-variant/70 px-3 py-1.5 font-label-mono text-label-mono text-on-surface-variant transition-colors hover:border-primary hover:text-primary"
+      >
+        {copy.nav.login}
+      </Link>
+    );
+  }
+
+  const initials =
+    user.full_name
+      .split(" ")
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase())
+      .join("") || "CP";
+
   return (
     <div ref={ref} className="relative">
       <button
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => setOpen((value) => !value)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Account menu"
+        aria-label={copy.nav.accountMenu}
         className={`flex h-8 w-8 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-on-primary transition-shadow ${
           open ? "ring-2 ring-primary/40 ring-offset-2 ring-offset-background" : ""
         }`}
       >
-        {user.initials}
+        {initials}
       </button>
 
       {open && (
@@ -174,18 +182,16 @@ export function UserMenu() {
           role="menu"
           className="absolute right-0 top-11 z-50 w-72 origin-top-right animate-fade-up rounded-2xl border border-outline-variant/60 bg-surface-container-low/95 p-2 shadow-card backdrop-blur-xl"
         >
-          {/* Profile header */}
           <div className="flex items-center gap-3 px-2 pb-3 pt-2">
             <div className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-gradient-to-br from-primary to-secondary-container text-sm font-bold text-on-primary">
-              {user.initials}
+              {initials}
             </div>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-on-surface">{user.name}</p>
+              <p className="truncate text-sm font-semibold text-on-surface">{user.full_name}</p>
               <p className="truncate text-xs text-on-surface-variant">{user.email}</p>
             </div>
           </div>
 
-          {/* Upgrade CTA */}
           <button
             type="button"
             className="mb-1 flex w-full items-center justify-between gap-2 rounded-xl bg-gradient-to-r from-primary to-secondary-container px-3 py-2.5 text-sm font-semibold text-on-primary transition-opacity hover:opacity-95"
@@ -200,16 +206,16 @@ export function UserMenu() {
           </button>
 
           <div className="p-1">
-            {links.map((l) => (
+            {links.map((link) => (
               <Link
-                key={l.label}
-                href={l.href}
+                key={link.label}
+                href={link.href}
                 role="menuitem"
                 onClick={() => setOpen(false)}
                 className={itemCls}
               >
-                <Sym name={l.icon} className="text-[20px]" />
-                {l.label}
+                <Sym name={link.icon} className="text-[20px]" />
+                {link.label}
               </Link>
             ))}
           </div>
@@ -217,20 +223,19 @@ export function UserMenu() {
           <div className="my-1 h-px bg-outline-variant/50" />
 
           <div className="p-1">
-            {links2.map((l) => (
+            {secondaryLinks.map((link) => (
               <Link
-                key={l.label}
-                href={l.href}
+                key={link.label}
+                href={link.href}
                 role="menuitem"
                 onClick={() => setOpen(false)}
                 className={itemCls}
               >
-                <Sym name={l.icon} className="text-[20px]" />
-                {l.label}
+                <Sym name={link.icon} className="text-[20px]" />
+                {link.label}
               </Link>
             ))}
 
-            {/* Dark mode toggle row */}
             <button
               type="button"
               role="menuitemcheckbox"
@@ -275,13 +280,16 @@ export function UserMenu() {
 }
 
 export function AppFooter() {
+  const { locale } = useI18n();
+  const copy = getAppCopy(locale);
+
   return (
     <footer className="flex w-full flex-none items-center justify-between border-t border-outline-variant/60 bg-surface-container-low px-5 py-3 md:px-12">
       <span className="font-label-caps text-label-caps uppercase tracking-[0.15em] text-primary">
         CodeProve
       </span>
       <p className="font-label-mono text-label-mono text-on-surface-variant/60">
-        © 2026 CodeProve
+        {copy.nav.footer}
       </p>
     </footer>
   );

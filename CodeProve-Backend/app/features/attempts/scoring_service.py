@@ -1,3 +1,5 @@
+import logging
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +18,10 @@ _AXIS_LABELS = {
     "testing": "Testing",
     "debugging": "Debugging",
 }
+
+_FALLBACK_QUESTIONS = ["Explain in your own words why your solution is correct."]
+
+logger = logging.getLogger(__name__)
 
 
 def tier_for(overall: float) -> str:
@@ -105,24 +111,52 @@ async def generate_questions(db: AsyncSession, attempt: Attempt) -> list[str]:
         )
     ).scalars().first()
     src = code.source_code if code else "(no code submitted)"
-    out = await get_mentor_client().judge(
-        EXPLAIN_QUESTION_SYSTEM,
-        f"Problem: {ex.summary}\nStudent code:\n{src}",
-    )
+    try:
+        out = await get_mentor_client().judge(
+            EXPLAIN_QUESTION_SYSTEM,
+            f"Problem: {ex.summary}\nStudent code:\n{src}",
+        )
+    except Exception as exc:
+        logger.warning("Using fallback explain-back questions after mentor failure: %s", type(exc).__name__)
+        return _FALLBACK_QUESTIONS
     questions = out.get("questions") or ["Explain in your own words why your solution is correct."]
     return questions[:2]
+
+
+def _fallback_answer_score(answer: str) -> float:
+    word_count = len(answer.strip().split())
+    if word_count >= 12:
+        return 12.0
+    if word_count >= 5:
+        return 8.0
+    if word_count > 0:
+        return 4.0
+    return 0.0
+
+
+def _coerce_score(value: object, fallback: float) -> float:
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        score = fallback
+    return max(0.0, min(20.0, score))
 
 
 async def score_with_explanations(db: AsyncSession, attempt: Attempt, answers: list[dict]) -> dict:
     client = get_mentor_client()
     scores = []
     for a in answers:
-        verdict = await client.judge(
-            EXPLAIN_SCORE_SYSTEM,
-            f"Question: {a['question']}\nAnswer: {a['answer']}",
-        )
-        s = float(verdict.get("score", 0))
-        scores.append(max(0.0, min(20.0, s)))
+        fallback_score = _fallback_answer_score(a["answer"])
+        try:
+            verdict = await client.judge(
+                EXPLAIN_SCORE_SYSTEM,
+                f"Question: {a['question']}\nAnswer: {a['answer']}",
+            )
+            s = _coerce_score(verdict.get("score"), fallback_score)
+        except Exception as exc:
+            logger.warning("Using fallback explain-back score after mentor failure: %s", type(exc).__name__)
+            s = fallback_score
+        scores.append(s)
         db.add(VerificationAnswer(attempt_id=attempt.id, question=a["question"], answer=a["answer"], score=s))
 
     explain_score = sum(scores) / len(scores) if scores else 0.0

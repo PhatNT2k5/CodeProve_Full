@@ -12,14 +12,14 @@ router = APIRouter(prefix="/api/exercises", tags=["exercises"])
 
 @router.get("", response_model=list[LevelGroup])
 async def list_exercises(level: str | None = None, db: AsyncSession = Depends(get_db),
-                         _: User = Depends(get_current_user)) -> list[dict]:
-    return await service.list_grouped(db, level)
+                         user: User = Depends(get_current_user)) -> list[dict]:
+    return await service.list_grouped(db, level, user.id)
 
 
 @router.get("/{code}", response_model=ExerciseDetail)
 async def get_exercise(code: str, db: AsyncSession = Depends(get_db),
-                       _: User = Depends(get_current_user)) -> dict:
-    detail = await service.get_detail(db, code)
+                       user: User = Depends(get_current_user)) -> dict:
+    detail = await service.get_detail(db, code, user.id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
     return detail

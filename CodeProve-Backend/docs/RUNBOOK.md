@@ -90,10 +90,10 @@ Health check: `curl http://localhost:8000/health` → `{"status":"ok"}`.
 
 ## Step 7 — Start the frontend
 
-In a **separate terminal**, from the `codeprove-web` directory:
+In a **separate terminal**, from the `CodeProve-UI` directory:
 
 ```powershell
-npm install
+npm.cmd install
 ```
 
 Create `.env.local` with:
@@ -105,7 +105,7 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 Then start the dev server:
 
 ```powershell
-npm run dev
+npm.cmd run dev
 ```
 
 ---
@@ -113,6 +113,98 @@ npm run dev
 ## Step 8 — Open the app
 
 Navigate to <http://localhost:3000>.
+
+---
+
+## Backend API smoke test
+
+Run this in a new PowerShell terminal after the API server is live at
+<http://localhost:8000>. Mentor, hypothesis judging, submit, explain-back, and
+dashboard scoring require a real `OPENAI_API_KEY`.
+
+```powershell
+$base = "http://localhost:8000"
+$stamp = Get-Date -Format "yyyyMMddHHmmss"
+
+$signup = Invoke-RestMethod `
+  -Method Post `
+  -Uri "$base/api/auth/signup" `
+  -ContentType "application/json" `
+  -Body (@{
+    full_name = "Smoke Test"
+    email = "smoke+$stamp@example.com"
+    password = "password123"
+  } | ConvertTo-Json)
+
+$headers = @{ Authorization = "Bearer $($signup.access_token)" }
+
+Invoke-RestMethod -Uri "$base/api/auth/me" -Headers $headers
+Invoke-RestMethod -Uri "$base/api/exercises?level=fresher" -Headers $headers
+
+$attempt = Invoke-RestMethod `
+  -Method Post `
+  -Uri "$base/api/attempts" `
+  -Headers $headers `
+  -ContentType "application/json" `
+  -Body (@{ exercise_code = "CP-001" } | ConvertTo-Json)
+
+$code = @'
+def two_sum(nums, target):
+    seen = {}
+    for i, n in enumerate(nums):
+        if target - n in seen:
+            return [seen[target - n], i]
+        seen[n] = i
+    return []
+'@
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri "$base/api/attempts/$($attempt.attempt_id)/run" `
+  -Headers $headers `
+  -ContentType "application/json" `
+  -Body (@{ source_code = $code; run_tests = $true } | ConvertTo-Json)
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri "$base/api/attempts/$($attempt.attempt_id)/hypothesis" `
+  -Headers $headers `
+  -ContentType "application/json" `
+  -Body (@{ text = "Use a hash map to find the complement in O(n)." } | ConvertTo-Json)
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri "$base/api/attempts/$($attempt.attempt_id)/mentor" `
+  -Headers $headers `
+  -ContentType "application/json" `
+  -Body (@{ message = "What edge cases should I verify?" } | ConvertTo-Json)
+
+$submit = Invoke-RestMethod `
+  -Method Post `
+  -Uri "$base/api/attempts/$($attempt.attempt_id)/submit" `
+  -Headers $headers
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri "$base/api/attempts/$($attempt.attempt_id)/explain-back" `
+  -Headers $headers `
+  -ContentType "application/json" `
+  -Body (@{
+    answers = @(@{
+      question = $submit.questions[0]
+      answer = "The hash map stores previous numbers so each complement lookup is O(1)."
+    })
+  } | ConvertTo-Json -Depth 5)
+
+Invoke-RestMethod -Uri "$base/api/attempts/$($attempt.attempt_id)/report" -Headers $headers
+Invoke-RestMethod -Uri "$base/api/dashboard" -Headers $headers
+```
+
+Expected minimum result for the run endpoint:
+
+```json
+{"passed":2,"total":2,"coverage":1.0}
+```
 
 ---
 

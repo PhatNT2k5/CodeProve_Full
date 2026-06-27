@@ -8,5 +8,5 @@ def test_cors_origins_parses_comma_separated_string():
 
 def test_cors_origins_default_from_env_is_list():
     settings = Settings()
-    assert settings.cors_origins == ["http://localhost:3000"]
+    assert settings.cors_origins == ["http://localhost:3000", "http://127.0.0.1:3000"]
     assert isinstance(settings.cors_origins, list)

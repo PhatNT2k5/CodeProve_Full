@@ -18,6 +18,14 @@ class FakeClient:
         return {"score": 16, "reason": "solid"}
 
 
+class FailingClient:
+    async def chat(self, *a, **k):
+        raise RuntimeError("mentor unavailable")
+
+    async def judge(self, system, user):
+        raise RuntimeError("mentor unavailable")
+
+
 @pytest.fixture(autouse=True)
 def _patch(monkeypatch):
     fake = FakeClient()
@@ -75,6 +83,41 @@ async def test_submit_then_explain_back_produces_report(client, db_session, auth
     assert "timeline" not in rep.json()["feedback"]
     assert len(rep.json()["timeline"]) == 3
     assert rep.json()["timeline"] == body["timeline"]
+
+
+async def test_submit_falls_back_when_mentor_is_unavailable(client, db_session, auth_headers, monkeypatch):
+    failing = FailingClient()
+    monkeypatch.setattr(client_mod, "get_mentor_client", lambda: failing)
+    monkeypatch.setattr(scoring_service, "get_mentor_client", lambda: failing)
+    aid = await _seed_attempt(client, db_session, auth_headers)
+
+    sub = await client.post(f"/api/attempts/{aid}/submit", headers=auth_headers)
+
+    assert sub.status_code == 200
+    assert sub.json()["questions"] == ["Explain in your own words why your solution is correct."]
+
+
+async def test_explain_back_falls_back_when_mentor_is_unavailable(client, db_session, auth_headers, monkeypatch):
+    failing = FailingClient()
+    monkeypatch.setattr(client_mod, "get_mentor_client", lambda: failing)
+    monkeypatch.setattr(scoring_service, "get_mentor_client", lambda: failing)
+    aid = await _seed_attempt(client, db_session, auth_headers)
+    sub = await client.post(f"/api/attempts/{aid}/submit", headers=auth_headers)
+    question = sub.json()["questions"][0]
+
+    eb = await client.post(
+        f"/api/attempts/{aid}/explain-back",
+        headers=auth_headers,
+        json={
+            "answers": [{
+                "question": question,
+                "answer": "I use a hash map to store complements, so each number is checked once.",
+            }]
+        },
+    )
+
+    assert eb.status_code == 200
+    assert 0 <= eb.json()["overall"] <= 100
 
 
 async def test_explain_back_twice_returns_409(client, db_session, auth_headers):

@@ -3,6 +3,7 @@ process with a timeout. MVP-grade isolation (not container-level). Interface is
 stable so a Docker backend can replace it later."""
 import asyncio
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -36,30 +37,26 @@ print(json.dumps({{"results": results, "runtime_error": runtime_error}}))
 
 
 async def run_tests(source_code: str, test_cases: list[dict], timeout: int) -> dict:
+    return await asyncio.to_thread(_run_tests_sync, source_code, test_cases, timeout)
+
+
+def _run_tests_sync(source_code: str, test_cases: list[dict], timeout: int) -> dict:
     harness = _HARNESS.format(source=source_code, cases=json.dumps(test_cases))
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "runner.py"
         script.write_text(harness, encoding="utf-8")
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-I", str(script),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
         try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-        except asyncio.TimeoutError:
-            try:
-                proc.kill()
-                await asyncio.wait_for(proc.wait(), timeout=2)
-            except (ProcessLookupError, asyncio.TimeoutError):
-                pass
+            completed = subprocess.run(
+                [sys.executable, "-I", str(script)],
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
             return _result([], f"Timeout after {timeout}s", test_cases)
-        finally:
-            # Release the subprocess pipe transports so a killed process does not
-            # leak file descriptors (avoids the ProactorEventLoop ResourceWarning).
-            transport = getattr(proc, "_transport", None)
-            if transport is not None:
-                transport.close()
-        if proc.returncode != 0 and not stdout:
+        stdout = completed.stdout
+        stderr = completed.stderr
+        if completed.returncode != 0 and not stdout:
             return _result([], (stderr.decode()[:500] or "Process error"), test_cases)
         try:
             data = json.loads(stdout.decode().strip().splitlines()[-1])
